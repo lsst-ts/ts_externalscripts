@@ -39,6 +39,7 @@ try:
     from lsst.pipe.base.struct import Struct
     from lsst.pipe.tasks.quickFrameMeasurement import QuickFrameMeasurementTask
     from lsst.summit.utils import BestEffortIsr
+    from lsst.ts.observatory.control.constants.latiss_constants import boresight
     from lsst.ts.observing.utilities.auxtel.latiss.getters import (
         get_image_sync as get_image,
     )
@@ -56,11 +57,10 @@ try:
     )
     from lsst.ts.wep.task.generateDonutCatalogUtils import addVisitInfoToCatTable
 
+
 except ImportError:
     warnings.warn("Cannot import required libraries. Script will not work.")
 
-
-from lsst.ts.observatory.control.constants.latiss_constants import boresight
 
 from .latiss_base_align import LatissAlignResults, LatissBaseAlign
 
@@ -249,7 +249,7 @@ def run_wep(
     return result_intra, result_extra, task_output
 
 
-def get_donut_catalog(result: Struct, exposure: Exposure) -> astropy.table.QTable:
+def get_donut_catalog(result: "Struct", exposure: "Exposure") -> astropy.table.QTable:
     """Get the donut catalog, used by wep, from the quick frame measurement
     result.
 
