@@ -149,7 +149,7 @@ def run_wep(
     donut_diameter: int,
     timeout_get_image: float,
     max_distance_from_boresight: float = 500.0,
-) -> typing.Tuple[Struct, Struct, Struct]:
+) -> typing.Tuple["Struct", "Struct", "Struct"]:
     best_effort_isr = BestEffortIsr()
 
     # Get intra and extra results
