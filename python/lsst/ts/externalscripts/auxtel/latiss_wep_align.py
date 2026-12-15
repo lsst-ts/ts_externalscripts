@@ -31,12 +31,12 @@ import astropy
 import astropy.units as u
 import numpy as np
 from astropy.table import QTable
-from lsst.afw.image import Exposure
-from lsst.geom import PointD
-from lsst.obs.lsst import Latiss
-from lsst.pipe.base.struct import Struct
 
 try:
+    from lsst.afw.image import Exposure
+    from lsst.geom import PointD
+    from lsst.obs.lsst import Latiss
+    from lsst.pipe.base.struct import Struct
     from lsst.pipe.tasks.quickFrameMeasurement import QuickFrameMeasurementTask
     from lsst.summit.utils import BestEffortIsr
     from lsst.ts.observing.utilities.auxtel.latiss.getters import (
