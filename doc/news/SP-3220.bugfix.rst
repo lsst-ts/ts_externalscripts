@@ -1,0 +1,1 @@
+In ``auxtel/latiss_wep_align.py``, moved all DM-stack imports to the import error check block so it won't trigger CI failures.
