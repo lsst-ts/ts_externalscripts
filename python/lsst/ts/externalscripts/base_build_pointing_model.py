@@ -32,6 +32,7 @@ import astropy.units
 import healpy as hp
 import numpy as np
 import yaml
+from astropy.coordinates import AltAz, angular_separation, get_body
 from lsst.ts import utils
 from lsst.ts.salobj import BaseScript, ExpectedError
 
@@ -69,7 +70,7 @@ class BaseBuildPointingModel(BaseScript, metaclass=abc.ABCMeta):
 
         self.config = None
 
-        self.iterations = dict(successful=0, failed=0)
+        self.iterations = dict(successful=0, failed=0, skipped_moon=0)
 
         self.image_in_oods_timeout = 15.0
         self.get_image_timeout = 10.0
@@ -332,6 +333,15 @@ properties:
         default: 0
         minimum: 0
         description: Skip the initial given points in the grid.
+    moon_distance_minimum:
+        type: number
+        default: 0.
+        minimum: 0.
+        maximum: 180.
+        description: >-
+            Minimum distance to the Moon (in deg). Grid positions closer than this to the Moon are skipped.
+            The distance is computed right before slewing to each position and is only considered
+            when the Moon is above the horizon. Set to 0 to disable.
     reason:
         description: Optional reason for taking the data.
         anyOf:
@@ -564,9 +574,79 @@ additionalProperties: false
                 f"az={azimuth:0.2f}, el={elevation:0.2f}, rot_seq={rotator_sequence}."
             )
 
+            if self.is_too_close_to_moon(azimuth, elevation):
+                self.iterations["skipped_moon"] += 1
+                continue
+
             await self.handle_checkpoint(checkpoint_active, checkpoint_message)
             for rotator in rotator_sequence:
                 await self.execute_grid(azimuth, elevation, rotator)
+
+        if self.iterations["skipped_moon"] > 0:
+            self.log.info(
+                f"Skipped {self.iterations['skipped_moon']} grid positions closer than "
+                f"{self.config.moon_distance_minimum} deg to the Moon."
+            )
+
+    def get_moon_azel(self):
+        """Get the current position of the Moon, as seen from the telescope.
+
+        Returns
+        -------
+        azimuth : `float`
+            Azimuth of the Moon (in degrees).
+        elevation : `float`
+            Elevation of the Moon (in degrees).
+        """
+        time = utils.astropy_time_from_tai_unix(utils.current_tai())
+        location = self.tcs.location
+
+        moon = get_body("moon", time, location).transform_to(
+            AltAz(obstime=time, location=location)
+        )
+
+        return moon.az.deg, moon.alt.deg
+
+    def is_too_close_to_moon(self, azimuth, elevation):
+        """Check if a position is currently too close to the Moon.
+
+        Parameters
+        ----------
+        azimuth : `float`
+            Azimuth of the position (in degrees).
+        elevation : `float`
+            Elevation of the position (in degrees).
+
+        Returns
+        -------
+        `bool`
+            True if the Moon is above the horizon and closer to the position
+            than ``moon_distance_minimum``. Always False if
+            ``moon_distance_minimum`` is zero.
+        """
+        if self.config.moon_distance_minimum <= 0.0:
+            return False
+
+        moon_azimuth, moon_elevation = self.get_moon_azel()
+
+        if moon_elevation < 0.0:
+            return False
+
+        distance = np.degrees(
+            angular_separation(
+                *np.radians([azimuth, elevation, moon_azimuth, moon_elevation])
+            )
+        )
+
+        if distance >= self.config.moon_distance_minimum:
+            return False
+
+        self.log.info(
+            f"Skipping az={azimuth:0.2f}, el={elevation:0.2f}: {distance:0.1f} deg from the Moon "
+            f"(az={moon_azimuth:0.2f}, el={moon_elevation:0.2f}), "
+            f"minimum is {self.config.moon_distance_minimum} deg."
+        )
+        return True
 
     async def handle_checkpoint(self, checkpoint_active, checkpoint_message):
         if checkpoint_active:
