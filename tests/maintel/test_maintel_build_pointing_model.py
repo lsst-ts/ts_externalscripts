@@ -25,6 +25,7 @@ import unittest
 import unittest.mock
 
 import numpy as np
+from astropy.time import Time
 from lsst.ts import salobj
 from lsst.ts.externalscripts import get_scripts_dir
 from lsst.ts.externalscripts.base_build_pointing_model import (
@@ -137,6 +138,8 @@ class TestBuildPointingModel(BaseScriptTestCase, unittest.IsolatedAsyncioTestCas
             dict(radec_grid=dict(ha_grid=dict(min=-14))),
             dict(radec_grid=dict(ha_grid=dict(max=14))),
             dict(radec_grid=dict(ha_grid=dict(n=[]))),
+            dict(moon_distance_minimum=-1.0),
+            dict(moon_distance_minimum=181.0),
             dict(grid="radec", radec_grid=dict(ha_grid=dict(n=[3, 5, 6]))),
         ]
         for config in bad_config:
@@ -175,6 +178,75 @@ class TestBuildPointingModel(BaseScriptTestCase, unittest.IsolatedAsyncioTestCas
             await self.script.arun()
 
             self.assert_arun()
+
+    async def test_arun_skip_moon(self):
+        async with self.make_configured_dry_script(
+            grid=GridType.RADEC, moon_distance_minimum=30.0
+        ):
+            self.script.execute_grid = unittest.mock.AsyncMock()
+            # Put the Moon on top of one of the grid positions.
+            moon_index = len(self.script.azimuth_grid) // 2
+            moon_azel = (
+                self.script.azimuth_grid[moon_index],
+                self.script.elevation_grid[moon_index],
+            )
+            self.script.get_moon_azel = unittest.mock.Mock(return_value=moon_azel)
+
+            await self.script.arun()
+
+            # Skipped positions must not shift the rotator sequence of the
+            # remaining ones.
+            expected_calls = []
+            n_skipped = 0
+            for azimuth, elevation, rot_seq in zip(
+                self.script.azimuth_grid,
+                self.script.elevation_grid,
+                generate_rotator_sequence(self.script.config.rotator_sequence),
+            ):
+                if self.script.is_too_close_to_moon(azimuth, elevation):
+                    n_skipped += 1
+                    continue
+                expected_calls += [
+                    unittest.mock.call(azimuth, elevation, rot) for rot in rot_seq
+                ]
+
+            assert 0 < n_skipped < len(self.script.azimuth_grid)
+            assert self.script.iterations["skipped_moon"] == n_skipped
+            assert self.script.execute_grid.await_args_list == expected_calls
+
+    async def test_is_too_close_to_moon(self):
+        async with self.make_configured_dry_script(
+            grid=GridType.HEALPIX, moon_distance_minimum=30.0
+        ):
+            self.script.get_moon_azel = unittest.mock.Mock(return_value=(350.0, 0.5))
+
+            # Azimuth wrap must not matter.
+            assert self.script.is_too_close_to_moon(-10.0, 30.0)
+            assert self.script.is_too_close_to_moon(18.0, 0.5)
+            assert not self.script.is_too_close_to_moon(-10.0, 31.0)
+            assert not self.script.is_too_close_to_moon(21.0, 0.5)
+
+            # Moon below the horizon.
+            self.script.get_moon_azel.return_value = (350.0, -0.5)
+            assert not self.script.is_too_close_to_moon(-10.0, 20.0)
+
+    async def test_moon_avoidance_disabled_by_default(self):
+        async with self.make_configured_dry_script(grid=GridType.HEALPIX):
+            self.script.get_moon_azel = unittest.mock.Mock(return_value=(0.0, 45.0))
+
+            assert not self.script.is_too_close_to_moon(0.0, 45.0)
+            self.script.get_moon_azel.assert_not_called()
+
+    async def test_get_moon_azel(self):
+        async with self.make_configured_dry_script(grid=GridType.HEALPIX):
+            with unittest.mock.patch(
+                "lsst.ts.externalscripts.base_build_pointing_model.utils.current_tai",
+                return_value=Time("2026-12-22T03:01:00", scale="utc").unix_tai,
+            ):
+                azimuth, elevation = self.script.get_moon_azel()
+
+            self.assertAlmostEqual(azimuth, 354.0, delta=0.5)
+            self.assertAlmostEqual(elevation, 33.0, delta=0.5)
 
     def assert_arun(self):
         rot_seq_gen = generate_rotator_sequence(self.script.config.rotator_sequence)
