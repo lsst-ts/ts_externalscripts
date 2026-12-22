@@ -1,0 +1,1 @@
+In ``base_build_pointing_model.py``, added ``moon_distance_minimum`` configuration option to skip grid positions that are too close to the Moon.
